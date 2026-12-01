@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-<title>Chult Tracker v9</title>
+<title>Chult Tracker v10</title>
 <style>
   :root { --bg: #121417; --surface: #1e2227; --primary: #e09f3e; --text: #f0f0f0; }
   * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, sans-serif; }
@@ -13,16 +13,13 @@
   .btn { position: relative; overflow: hidden; background: #2c313a; color: var(--text); border: 1px solid #444; padding: 6px 8px; border-radius: 6px; font-size: 0.8rem; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
   .btn-primary { background: var(--primary); color: #111; font-weight: bold; border: none; }
   
-  /* Input file sovrapposto direttamente al pulsante (a prova di Android/MIUI) */
-  #img-upload { position: absolute; top: 0; left: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; font-size: 100px; }
-
   #viewport { flex: 1; position: relative; overflow: hidden; touch-action: none; background: #0b0c0e; }
   #world { position: absolute; top: 0; left: 0; transform-origin: 0 0; will-change: transform; }
   #map-img { display: block; pointer-events: none; user-select: none; }
   #hex-canvas { position: absolute; top: 0; left: 0; pointer-events: none; }
   #empty-msg { position: absolute; top: 38%; left: 20px; right: 20px; text-align: center; color: #e09f3e; font-size: 0.95rem; line-height: 1.5; }
 
-  #calib-panel { display: none; position: absolute; top: 52px; left: 10px; right: 10px; background: rgba(30, 34, 39, 0.95); padding: 12px; border-radius: 10px; z-index: 25; border: 1px solid var(--primary); font-size: 0.85rem; }
+  #calib-panel, #url-panel { display: none; position: absolute; top: 52px; left: 10px; right: 10px; background: rgba(30, 34, 39, 0.96); padding: 12px; border-radius: 10px; z-index: 25; border: 1px solid var(--primary); font-size: 0.85rem; }
   .slider-row { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
   .slider-row input { width: 60%; }
 
@@ -41,17 +38,23 @@
 <body>
 
 <header>
-  <h1>🗺️ Chult v9</h1>
+  <h1>🗺️ Chult v10</h1>
   <div style="display:flex; gap:5px;">
-    <div class="btn">
-      📁 Mappa
-      <input type="file" id="img-upload" onchange="handleFileSelect(this)">
-    </div>
+    <button class="btn" onclick="toggleUrlPanel()">🔗 Link</button>
     <button class="btn" onclick="resetCamera()">🎯</button>
     <button class="btn" onclick="toggleCalib()">⚙️</button>
     <button class="btn" onclick="exportData()">💾</button>
   </div>
 </header>
+
+<div id="url-panel">
+  <p style="margin-bottom:8px; color:#ccc;">Incolla il link diretto dell'immagine (es. da ImgBB o Imgur):</p>
+  <input type="text" id="map-url-input" placeholder="https://ibb.co">
+  <div style="display:flex; gap:8px;">
+    <button class="btn" style="flex:1" onclick="toggleUrlPanel()">Annulla</button>
+    <button class="btn btn-primary" style="flex:1" onclick="loadFromUrlInput()">Carica Mappa</button>
+  </div>
+</div>
 
 <div id="calib-panel">
   <div class="slider-row"><span>Raggio Esagono</span><input type="range" id="hexSize" min="10" max="150" step="0.5" value="35"></div>
@@ -62,7 +65,7 @@
 </div>
 
 <div id="viewport">
-  <div id="empty-msg">Tocca "📁 Mappa" in alto per caricare l'immagine</div>
+  <div id="empty-msg">Tocca "🔗 Link" in alto per incollare l'URL della mappa</div>
   <div id="world">
     <img id="map-img" alt="">
     <canvas id="hex-canvas"></canvas>
@@ -96,7 +99,7 @@ const ctx = canvas.getContext('2d');
 const emptyMsg = document.getElementById('empty-msg');
 
 let selectedHex = null, hasImage = false;
-let state = { grid: { size: 35, offsetX: 0, offsetY: 0, alpha: 0.3 }, partyHex: null, hexes: {} };
+let state = { mapUrl: '', grid: { size: 35, offsetX: 0, offsetY: 0, alpha: 0.3 }, partyHex: null, hexes: {} };
 let cam = { x: 0, y: 0, zoom: 1 };
 
 function updateTransform() {
@@ -116,51 +119,41 @@ function resetCamera() {
   updateTransform();
 }
 
-function openDB() {
-  return new Promise((resolve, reject) => {
-    const req = indexedDB.open('ChultDB_v7', 1);
-    req.onupgradeneeded = () => req.result.createObjectStore('store');
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
-  });
-}
-
-async function dbGet(key) {
+function init() {
   try {
-    const db = await openDB();
-    return new Promise((res) => {
-      const req = db.transaction('store', 'readonly').objectStore('store').get(key);
-      req.onsuccess = () => res(req.result);
-      req.onerror = () => res(null);
-    });
-  } catch (e) { return null; }
-}
+    const saved = localStorage.getItem('chult_v10_state');
+    if (saved) state = JSON.parse(saved);
+  } catch (e) {}
 
-async function dbSet(key, val) {
-  try {
-    const db = await openDB();
-    return new Promise((res) => {
-      const tx = db.transaction('store', 'readwrite');
-      tx.objectStore('store').put(val, key);
-      tx.oncomplete = () => res(true);
-      tx.onerror = () => res(false);
-    });
-  } catch (e) { return false; }
-}
-
-async function init() {
-  const savedState = await dbGet('chult_state');
-  if (savedState) state = savedState;
   document.getElementById('hexSize').value = state.grid.size;
   document.getElementById('offsetX').value = state.grid.offsetX;
   document.getElementById('offsetY').value = state.grid.offsetY;
   document.getElementById('gridAlpha').value = state.grid.alpha;
 
-  const savedImg = await dbGet('chult_map_img');
-  if (savedImg) showImage(savedImg);
+  if (state.mapUrl) {
+    document.getElementById('map-url-input').value = state.mapUrl;
+    showImage(state.mapUrl);
+  }
+}
+
+function toggleUrlPanel() {
+  const p = document.getElementById('url-panel');
+  document.getElementById('calib-panel').style.display = 'none';
+  p.style.display = p.style.display === 'block' ? 'none' : 'block';
+}
+
+function loadFromUrlInput() {
+  const url = document.getElementById('map-url-input').value.trim();
+  if (!url) return;
+  state.mapUrl = url;
+  saveState();
+  toggleUrlPanel();
+  showImage(url);
 }
 
 function showImage(src) {
+  emptyMsg.style.display = 'block';
+  emptyMsg.textContent = 'Scaricamento mappa in corso...';
   mapImg.onload = () => {
     hasImage = true;
     emptyMsg.style.display = 'none';
@@ -170,28 +163,11 @@ function showImage(src) {
     drawGrid();
   };
   mapImg.onerror = () => {
+    hasImage = false;
     emptyMsg.style.display = 'block';
-    emptyMsg.textContent = 'Impossibile aprire questa immagine.';
+    emptyMsg.textContent = 'Errore nel link. Assicurati che sia un link diretto (.jpg o .png).';
   };
   mapImg.src = src;
-}
-
-function handleFileSelect(input) {
-  const file = input.files.item(0);
-  if (!file) return;
-  emptyMsg.style.display = 'block';
-  emptyMsg.textContent = 'Caricamento: ' + file.name + '...';
-
-  const reader = new FileReader();
-  reader.onload = async function(ev) {
-    const dataUrl = ev.target.result;
-    await dbSet('chult_map_img', dataUrl);
-    showImage(dataUrl);
-  };
-  reader.onerror = function() {
-    emptyMsg.textContent = 'Errore lettura file.';
-  };
-  reader.readAsDataURL(file);
 }
 
 function hexToPixel(q, r) {
@@ -225,6 +201,75 @@ function drawHex(cx, cy, size, fill, stroke, lineWidth = 1) {
     const vx = cx + size * Math.cos(angle), vy = cy + size * Math.sin(angle);
     i === 0 ? ctx.moveTo(vx, vy) : ctx.lineTo(vx, vy);
   }
+  ctx.closePath();
+  if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+  if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = lineWidth; ctx.stroke(); }
+}
+
+function drawGrid() {
+  if (!hasImage) return;
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+  const cols = Math.ceil(canvas.width / (state.grid.size * 1.5)) + 2;
+  const rows = Math.ceil(canvas.height / (state.grid.size * Math.sqrt(3))) + 2;
+
+  for (let q = -1; q < cols; q++) {
+    const rOffset = Math.floor(q / 2);
+    for (let r = -rOffset - 1; r < rows - rOffset; r++) {
+const { x, y } = hexToPixel(q, r);
+const id = ${q}_${r}, data = state.hexes[id];
+let fill = null;
+if (data && data.status === 'explored') fill = 'rgba(76, 175, 80, 0.35)';
+if (data && data.status === 'npc') fill = 'rgba(255, 193, 7, 0.42)';
+const stroke = state.grid.alpha > 0 ? rgba(255,255,255,${state.grid.alpha}) : null;
+drawHex(x, y, state.grid.size, fill, stroke, 1.5);
+ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+ctx.font = ${Math.max(12, state.grid.size * 0.55)}px sans-serif;
+if (state.partyHex === id) ctx.fillText('🚩', x, y);
+else if (data && data.status === 'npc') ctx.fillText('❓', x, y);
+else if (data && (data.notes || data.name)) ctx.fillText('📝', x, y);
+}
+}
+if (selectedHex) {
+const { x, y } = hexToPixel(selectedHex.q, selectedHex.r);
+drawHex(x, y, state.grid.size, 'rgba(224, 159, 62, 0.35)', '#e09f3e', 3);
+}
+  }
+  let isDragging = false, startX = 0, startY = 0, initialPinchDist = 0, initialZoom = 1, moved = false;
+viewport.addEventListener('touchstart', (e) => {
+const t0 = e.touches.item(0);
+const t1 = e.touches.item(1);
+if (e.touches.length === 1 && t0) {
+isDragging = true; moved = false;
+startX = t0.clientX - cam.x;
+startY = t0.clientY - cam.y;
+} else if (e.touches.length === 2 && t0 && t1) {
+isDragging = false;
+initialPinchDist = Math.hypot(t0.clientX - t1.clientX, t0.clientY - t1.clientY);
+initialZoom = cam.zoom;
+}
+});
+viewport.addEventListener('touchmove', (e) => {
+e.preventDefault();
+const t0 = e.touches.item(0);
+const t1 = e.touches.item(1);
+if (e.touches.length === 1 && isDragging && t0) {
+const nx = t0.clientX - startX, ny = t0.clientY - startY;
+if (Math.hypot(nx - cam.x, ny - cam.y) > 8) moved = true;
+cam.x = nx; cam.y = ny;
+updateTransform();
+} else if (e.touches.length === 2 && t0 && t1) {
+moved = true;
+const dist = Math.hypot(t0.clientX - t1.clientX, t0.clientY - t1.clientY);
+const scale = dist / initialPinchDist;
+const midX = (t0.clientX + t1.clientX) / 2;
+const midY = (t0.clientY + t1.clientY) / 2 - 45;
+const newZoom = Math.min(Math.max(0.1, initialZoom * scale), 5);
+cam.x = midX - (midX - cam.x) * (newZoom / cam.zoom);
+cam.y = midY - (midY - cam.y) * (newZoom / cam.zoom);
+cam.zoom = newZoom;
+updateTransform();
+}
 });
 viewport.addEventListener('touchend', (e) => {
 const t0 = e.changedTouches.item(0);
@@ -262,7 +307,7 @@ if (!selectedHex) return;
 state.partyHex = ${selectedHex.q}_${selectedHex.r};
 setStatus('explored');
 }
-function saveHexDetails() {
+  function saveHexDetails() {
 if (!selectedHex) return;
 const id = ${selectedHex.q}_${selectedHex.r};
 if (!state.hexes[id]) state.hexes[id] = { status: 'none' };
@@ -270,9 +315,12 @@ state.hexes[id].name = document.getElementById('hex-name').value;
 state.hexes[id].notes = document.getElementById('hex-notes').value;
 saveState(); closeSheet();
 }
-async function saveState() { await dbSet('chult_state', state); }
+function saveState() {
+try { localStorage.setItem('chult_v10_state', JSON.stringify(state)); } catch (e) {}
+}
 function toggleCalib() {
 const p = document.getElementById('calib-panel');
+document.getElementById('url-panel').style.display = 'none';
 p.style.display = p.style.display === 'block' ? 'none' : 'block';
 saveState();
 }
@@ -294,8 +342,8 @@ a.download = chult-diario-${new Date().toISOString().slice(0,10)}.json;
 a.click();
 }
 init();
-*(Nota: se vuoi anche un'alternativa a prova di qualsiasi telefono, puoi caricare la tua immagine da `1527×2048` direttamente nello stesso repository su GitHub chiamandola `mappa.jpg` — così l'app la caricherà automaticamente all'apertura senza doverla mai selezionare dalla galleria!)*
+  *(Vantaggio extra: ora che i dati usano `localStorage` senza immagini pesanti dentro, se togli il link dall'esportazione JSON o condividi quel link diretto con gli altri giocatori del tuo party, anche loro potranno caricare la stessa identica mappa in un secondo!).*
 
 <FollowUp>
-Vuoi provare prima ad aggiornare alla **v9**, oppure preferisci che imposti l'app in modo da caricare direttamente un file `mappa.jpg` messo dentro il tuo repository GitHub?
+Hai ottenuto il link diretto da **ImgBB** (o Imgur) e verificato se la mappa si carica correttamente in **Chult v10**?
 </FollowUp>

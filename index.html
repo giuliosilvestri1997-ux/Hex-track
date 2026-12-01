@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-<title>Chult Hexcrawl Tracker v3</title>
+<title>Chult Hexcrawl Tracker v4</title>
 <script src="https://cloudflare.com"></script>
 <style>
   :root { --bg: #121417; --surface: #1e2227; --primary: #e09f3e; --text: #f0f0f0; }
@@ -11,7 +11,7 @@
   body { background: var(--bg); color: var(--text); overflow: hidden; height: 100dvh; display: flex; flex-direction: column; }
   header { background: var(--surface); padding: 10px 14px; display: flex; justify-content: space-between; align-items: center; z-index: 10; border-bottom: 1px solid #333; }
   header h1 { font-size: 0.95rem; color: var(--primary); }
-  .btn { background: #2c313a; color: var(--text); border: 1px solid #444; padding: 7px 11px; border-radius: 6px; font-size: 0.85rem; cursor: pointer; }
+  .btn { background: #2c313a; color: var(--text); border: 1px solid #444; padding: 7px 11px; border-radius: 6px; font-size: 0.85rem; cursor: pointer; display: inline-block; }
   .btn-primary { background: var(--primary); color: #111; font-weight: bold; border: none; }
   #map-container { flex: 1; position: relative; overflow: hidden; touch-action: none; background: #0b0c0e; }
   canvas { display: block; }
@@ -33,10 +33,10 @@
 <body>
 
 <header>
-  <h1>🗺️ Chult v3</h1>
+  <h1>🗺️ Chult v4</h1>
   <div style="display:flex; gap:6px;">
-    <button class="btn" onclick="document.getElementById('img-upload').click()">📁 Mappa</button>
-    <input type="file" id="img-upload" accept="image/*" style="display:none">
+    <label class="btn" for="img-upload">📁 Mappa</label>
+    <input type="file" id="img-upload" style="display:none">
     <button class="btn" onclick="toggleCalib()">⚙️ Griglia</button>
     <button class="btn" onclick="exportData()">💾 Backup</button>
   </div>
@@ -102,42 +102,50 @@ function loadImageFromDataURL(dataUrl) {
     cam.x = 0; cam.y = 0;
     draw();
   };
+  img.onerror = () => {
+    alert('Impossibile disegnare questa immagine. Prova a farne uno screenshot e caricare quello.');
+  };
   img.src = dataUrl;
 }
 
-document.getElementById('img-upload').addEventListener('change', function(e) {
+document.getElementById('img-upload').addEventListener('change', function() {
   const file = this.files.item(0);
-  if (!file) {
-    statusMsg = 'Nessun file selezionato.';
-    draw();
-    return;
-  }
-  statusMsg = 'Caricamento: ' + file.name + '...';
+  if (!file) return;
+
+  statusMsg = 'Lettura file: ' + file.name + '...';
   mapImg = null;
   draw();
 
-  const tempUrl = URL.createObjectURL(file);
-  const rawImg = new Image();
-  rawImg.onload = async () => {
-    const MAX_DIM = 2000;
-    let w = rawImg.width, h = rawImg.height;
-    if (w > MAX_DIM || h > MAX_DIM) {
-      if (w > h) { h = Math.round(h * (MAX_DIM / w)); w = MAX_DIM; }
-      else { w = Math.round(w * (MAX_DIM / h)); h = MAX_DIM; }
-    }
-    const offCanvas = document.createElement('canvas');
-    offCanvas.width = w; offCanvas.height = h;
-    offCanvas.getContext('2d').drawImage(rawImg, 0, 0, w, h);
-    const compressedDataUrl = offCanvas.toDataURL('image/jpeg', 0.85);
-    URL.revokeObjectURL(tempUrl);
-    try { await localforage.setItem('chult_map_img', compressedDataUrl); } catch (err) {}
-    loadImageFromDataURL(compressedDataUrl);
-  };
-  rawImg.onerror = () => {
-    statusMsg = 'Formato non letto. Fai uno screenshot della mappa e carica quello!';
+  const reader = new FileReader();
+  reader.onload = function(event) {
+    statusMsg = 'Ridimensionamento immagine...';
     draw();
+    const rawImg = new Image();
+    rawImg.onload = async function() {
+      const MAX_DIM = 1600;
+      let w = rawImg.width, h = rawImg.height;
+      if (w > MAX_DIM || h > MAX_DIM) {
+        if (w > h) { h = Math.round(h * (MAX_DIM / w)); w = MAX_DIM; }
+        else { w = Math.round(w * (MAX_DIM / h)); h = MAX_DIM; }
+      }
+      const offCanvas = document.createElement('canvas');
+      offCanvas.width = w; offCanvas.height = h;
+      offCanvas.getContext('2d').drawImage(rawImg, 0, 0, w, h);
+      const compressedDataUrl = offCanvas.toDataURL('image/jpeg', 0.8);
+      try { await localforage.setItem('chult_map_img', compressedDataUrl); } catch (err) {}
+      loadImageFromDataURL(compressedDataUrl);
+    };
+    rawImg.onerror = function() {
+      alert('Il browser non riconosce questo file come immagine (' + file.type + '). Apri la mappa sul telefono, fai uno screenshot e carica quello!');
+      statusMsg = 'Formato non supportato. Carica uno screenshot.';
+      draw();
+    };
+    rawImg.src = event.target.result;
   };
-  rawImg.src = tempUrl;
+  reader.onerror = function() {
+    alert('Errore nella lettura del file dal telefono.');
+  };
+  reader.readAsDataURL(file);
 });
 
 function hexToPixel(q, r) {
@@ -200,15 +208,16 @@ function draw() {
       if (data && data.status === 'explored') fill = 'rgba(76, 175, 80, 0.35)';
       if (data && data.status === 'npc') fill = 'rgba(255, 193, 7, 0.42)';
       const stroke = state.grid.alpha > 0 ? `rgba(255,255,255,${state.grid.alpha})` : null;
-      drawHex(x, y, state.grid.size, fill, stroke, 1 / cam.zoom);
-
-      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      ctx.font = `${Math.max(10, state.grid.size * 0.5)}px sans-serif`;
-      if (state.partyHex === id) ctx.fillText('🚩', x, y);
-      else if (data && data.status === 'npc') ctx.fillText('❓', x, y);
-      else if (data && (data.notes || data.name)) ctx.fillText('📝', x, y);
-    }
-  }
+=> b.classList.toggle('active', b.dataset.val === status));
+}
+function setStatus(status) {
+if (!selectedHex) return;
+const id = ${selectedHex.q}_${selectedHex.r};
+if (!state.hexes[id]) state.hexes[id] = {};
+state.hexes[id].status = status;
+updateStatusButtons(status); saveState(); draw();
+}
+function setPartyPos() {
 if (!selectedHex) return;
 state.partyHex = ${selectedHex.q}_${selectedHex.r};
 setStatus('explored');
@@ -248,6 +257,10 @@ init();
 
 
 
+### 2. Cosa controllare dopo aver salvato su GitHub
+* Apri il link dell'app direttamente in **Chrome o Safari** (non dall'icona salvata sulla Home, che potrebbe mantenere la vecchia cache) e verifica che in alto a sinistra compaia **🗺️ Chult v4**.
+* Se selezioni un file e qualcosa non va, questa versione mostra un **pop-up di avviso** con il motivo esatto (ad esempio se il file non è un'immagine valida).
+
 <FollowUp>
-Dopo aver aggiornato il file su GitHub e ricaricato l'app (verificando che in alto compaia **🗺️ Chult v3**), l'immagine della mappa si carica ora sullo schermo?
+Dopo aver aggiornato alla **v4**, vedi comparire il titolo **Chult v4** in alto o compare qualche messaggio di avviso quando selezioni la mappa?
 </FollowUp>

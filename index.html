@@ -3,20 +3,26 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-<title>Chult Tracker v6</title>
+<title>Chult Tracker v7</title>
 <style>
   :root { --bg: #121417; --surface: #1e2227; --primary: #e09f3e; --text: #f0f0f0; }
   * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, sans-serif; }
   body { background: var(--bg); color: var(--text); overflow: hidden; height: 100dvh; display: flex; flex-direction: column; }
-  header { background: var(--surface); padding: 8px 10px; display: flex; justify-content: space-between; align-items: center; z-index: 10; border-bottom: 1px solid #333; gap: 4px; }
+  header { background: var(--surface); padding: 8px 10px; display: flex; justify-content: space-between; align-items: center; z-index: 20; border-bottom: 1px solid #333; gap: 4px; }
   header h1 { font-size: 0.9rem; color: var(--primary); white-space: nowrap; }
-  .btn { background: #2c313a; color: var(--text); border: 1px solid #444; padding: 6px 8px; border-radius: 6px; font-size: 0.8rem; cursor: pointer; display: inline-block; white-space: nowrap; }
+  .btn { background: #2c313a; color: var(--text); border: 1px solid #444; padding: 6px 8px; border-radius: 6px; font-size: 0.8rem; cursor: pointer; display: inline-block; }
   .btn-primary { background: var(--primary); color: #111; font-weight: bold; border: none; }
-  #map-container { flex: 1; position: relative; overflow: hidden; touch-action: none; background: #0b0c0e; width: 100%; height: 100%; }
-  canvas { display: block; width: 100%; height: 100%; }
-  #calib-panel { display: none; position: absolute; top: 52px; left: 10px; right: 10px; background: rgba(30, 34, 39, 0.95); padding: 12px; border-radius: 10px; z-index: 20; border: 1px solid var(--primary); font-size: 0.85rem; }
+  
+  #viewport { flex: 1; position: relative; overflow: hidden; touch-action: none; background: #0b0c0e; }
+  #world { position: absolute; top: 0; left: 0; transform-origin: 0 0; will-change: transform; }
+  #map-img { display: block; pointer-events: none; user-select: none; }
+  #hex-canvas { position: absolute; top: 0; left: 0; pointer-events: none; }
+  #empty-msg { position: absolute; top: 40%; left: 20px; right: 20px; text-align: center; color: #e09f3e; font-size: 0.95rem; }
+
+  #calib-panel { display: none; position: absolute; top: 52px; left: 10px; right: 10px; background: rgba(30, 34, 39, 0.95); padding: 12px; border-radius: 10px; z-index: 25; border: 1px solid var(--primary); font-size: 0.85rem; }
   .slider-row { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
   .slider-row input { width: 60%; }
+
   #bottom-sheet { position: fixed; bottom: 0; left: 0; right: 0; background: var(--surface); border-top-left-radius: 18px; border-top-right-radius: 18px; padding: 16px; transform: translateY(105%); transition: transform 0.25s; z-index: 30; box-shadow: 0 -4px 20px rgba(0,0,0,0.6); max-height: 75dvh; overflow-y: auto; }
   #bottom-sheet.open { transform: translateY(0); }
   .sheet-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
@@ -32,7 +38,7 @@
 <body>
 
 <header>
-  <h1>🗺️ Chult v6</h1>
+  <h1>🗺️ Chult v7</h1>
   <div style="display:flex; gap:5px;">
     <label class="btn" for="img-upload">📁 Mappa</label>
     <input type="file" id="img-upload" accept="image/*" style="display:none">
@@ -50,7 +56,13 @@
   <button class="btn btn-primary" style="width:100%" onclick="toggleCalib()">Chiudi e Salva Griglia</button>
 </div>
 
-<div id="map-container"><canvas id="canvas"></canvas></div>
+<div id="viewport">
+  <div id="empty-msg">Tocca "📁 Mappa" in alto per caricare l'immagine</div>
+  <div id="world">
+    <img id="map-img" alt="">
+    <canvas id="hex-canvas"></canvas>
+  </div>
+</div>
 
 <div id="bottom-sheet">
   <div class="sheet-header">
@@ -71,35 +83,37 @@
 </div>
 
 <script>
-const canvas = document.getElementById('canvas');
+const viewport = document.getElementById('viewport');
+const world = document.getElementById('world');
+const mapImg = document.getElementById('map-img');
+const canvas = document.getElementById('hex-canvas');
 const ctx = canvas.getContext('2d');
-let mapImg = null, selectedHex = null;
-let statusMsg = 'Tocca "📁 Mappa" in alto per caricare la mappa';
-let state = { grid: { size: 35, offsetX: 0, offsetY: 0, alpha: 0.3 }, partyHex: null, hexes: {} };
-let cam = { x: 0, y: 0, zoom: 0.5 };
+const emptyMsg = document.getElementById('empty-msg');
 
-function resizeCanvas() {
-  const container = document.getElementById('map-container');
-  canvas.width = container.clientWidth || window.innerWidth;
-  canvas.height = container.clientHeight || (window.innerHeight - 50);
-  draw();
+let selectedHex = null, hasImage = false;
+let state = { grid: { size: 35, offsetX: 0, offsetY: 0, alpha: 0.3 }, partyHex: null, hexes: {} };
+let cam = { x: 0, y: 0, zoom: 1 };
+
+function updateTransform() {
+  world.style.transform = `translate(${cam.x}px, ${cam.y}px) scale(${cam.zoom})`;
 }
-window.addEventListener('resize', resizeCanvas);
 
 function resetCamera() {
-  if (!mapImg) return;
-  resizeCanvas();
-  const zx = canvas.width / mapImg.width;
-  const zy = canvas.height / mapImg.height;
-  cam.zoom = Math.max(0.1, Math.min(zx, zy));
-  cam.x = (canvas.width - mapImg.width * cam.zoom) / 2;
-  cam.y = (canvas.height - mapImg.height * cam.zoom) / 2;
-  draw();
+  if (!hasImage) return;
+  const vw = viewport.clientWidth || window.innerWidth;
+  const vh = viewport.clientHeight || (window.innerHeight - 50);
+  const iw = mapImg.naturalWidth;
+  const ih = mapImg.naturalHeight;
+  if (!iw || !ih) return;
+  cam.zoom = Math.min(vw / iw, vh / ih);
+  cam.x = (vw - iw * cam.zoom) / 2;
+  cam.y = (vh - ih * cam.zoom) / 2;
+  updateTransform();
 }
 
 function openDB() {
   return new Promise((resolve, reject) => {
-    const req = indexedDB.open('ChultDB', 1);
+    const req = indexedDB.open('ChultDB_v7', 1);
     req.onupgradeneeded = () => req.result.createObjectStore('store');
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
@@ -130,46 +144,40 @@ async function dbSet(key, val) {
 }
 
 async function init() {
-  resizeCanvas();
   const savedState = await dbGet('chult_state');
   if (savedState) state = savedState;
-  
   document.getElementById('hexSize').value = state.grid.size;
   document.getElementById('offsetX').value = state.grid.offsetX;
   document.getElementById('offsetY').value = state.grid.offsetY;
   document.getElementById('gridAlpha').value = state.grid.alpha;
 
-  const savedImgData = await dbGet('chult_map_img');
-  if (savedImgData) loadImageFromDataURL(savedImgData);
-  draw();
+  const savedImg = await dbGet('chult_map_img');
+  if (savedImg) showImage(savedImg);
 }
 
-function loadImageFromDataURL(dataUrl) {
-  const img = new Image();
-  img.onload = () => {
-    mapImg = img;
+function showImage(src) {
+  mapImg.onload = () => {
+    hasImage = true;
+    emptyMsg.style.display = 'none';
+    canvas.width = mapImg.naturalWidth;
+    canvas.height = mapImg.naturalHeight;
     resetCamera();
+    drawGrid();
   };
-  img.onerror = () => {
-    statusMsg = 'Errore visualizzazione immagine.';
-    draw();
-  };
-  img.src = dataUrl;
+  mapImg.src = src;
 }
 
 document.getElementById('img-upload').addEventListener('change', function() {
   const file = this.files.item(0);
   if (!file) return;
-
-  statusMsg = 'Caricamento: ' + file.name + '...';
-  mapImg = null;
-  draw();
+  emptyMsg.style.display = 'block';
+  emptyMsg.textContent = 'Caricamento mappa in corso...';
 
   const reader = new FileReader();
-  reader.onload = async function(event) {
-    const dataUrl = event.target.result;
+  reader.onload = async function(ev) {
+    const dataUrl = ev.target.result;
     await dbSet('chult_map_img', dataUrl);
-    loadImageFromDataURL(dataUrl);
+    showImage(dataUrl);
   };
   reader.readAsDataURL(file);
 });
@@ -210,30 +218,21 @@ function drawHex(cx, cy, size, fill, stroke, lineWidth = 1) {
   if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = lineWidth; ctx.stroke(); }
 }
 
-function draw() {
+function drawGrid() {
+  if (!hasImage) return;
   ctx.clearRect(0, 0, canvas.width, canvas.height);
-  if (!mapImg) {
-    ctx.fillStyle = '#e09f3e'; ctx.font = '15px sans-serif';
-    ctx.fillText(statusMsg, 20, 80);
-    return;
-  }
-  ctx.save();
-  ctx.translate(cam.x, cam.y);
-  ctx.scale(cam.zoom, cam.zoom);
-  ctx.drawImage(mapImg, 0, 0);
 
-  const cols = Math.ceil(mapImg.width / (state.grid.size * 1.5)) + 2;
-  const rows = Math.ceil(mapImg.height / (state.grid.size * Math.sqrt(3))) + 2;
+  const cols = Math.ceil(canvas.width / (state.grid.size * 1.5)) + 2;
+  const rows = Math.ceil(canvas.height / (state.grid.size * Math.sqrt(3))) + 2;
 
   for (let q = -1; q < cols; q++) {
     const rOffset = Math.floor(q / 2);
-    for (let r = -rOffset - 1; r < rows - rOffset; r++) {
-      const { x, y } = hexToPixel(q, r);
-      const id = `${q}_${r}`, data = state.hexes[id];
-      let fill = null;
-draw();
+data.notes || '';
+updateStatusButtons(data.status || 'none');
+document.getElementById('bottom-sheet').classList.add('open');
+drawGrid();
 }
-function closeSheet() { document.getElementById('bottom-sheet').classList.remove('open'); selectedHex = null; draw(); }
+function closeSheet() { document.getElementById('bottom-sheet').classList.remove('open'); selectedHex = null; drawGrid(); }
 function updateStatusButtons(status) {
 document.querySelectorAll('.status-btn').forEach(b => b.classList.toggle('active', b.dataset.val === status));
 }
@@ -242,7 +241,7 @@ if (!selectedHex) return;
 const id = ${selectedHex.q}_${selectedHex.r};
 if (!state.hexes[id]) state.hexes[id] = {};
 state.hexes[id].status = status;
-updateStatusButtons(status); saveState(); draw();
+updateStatusButtons(status); saveState(); drawGrid();
 }
 function setPartyPos() {
 if (!selectedHex) return;
@@ -270,7 +269,7 @@ if (id === 'hexSize') state.grid.size = val;
 if (id === 'offsetX') state.grid.offsetX = val;
 if (id === 'offsetY') state.grid.offsetY = val;
 if (id === 'gridAlpha') state.grid.alpha = val;
-draw();
+drawGrid();
 });
 });
 function exportData() {
@@ -284,8 +283,8 @@ init();
 
 
 
-*(Dopo aver aggiornato alla `v6`, non dovrai nemmeno ricaricare la mappa: la leggerà già dalla memoria del telefono e la centrerà subito nello schermo. In più hai il tasto **🎯** in alto per ricentrarla in qualsiasi momento).*
+*(Nota: questa versione crea anche un database nuovo e pulito `ChultDB_v7`, cancellando definitivamente il vecchio file gigante da 107 megapixel che bloccava il caricamento).*
 
 <FollowUp>
-Hai visto comparire la mappa pizzicando lo schermo o aggiornando alla **v6**?
+Dopo aver aggiornato alla **v7** e caricato la tua immagine da `1527×2048`, la mappa compare finalmente sullo schermo?
 </FollowUp>

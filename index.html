@@ -3,8 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-<title>Chult Hexcrawl Tracker v4</title>
-<script src="https://cloudflare.com"></script>
+<title>Chult Tracker v5</title>
 <style>
   :root { --bg: #121417; --surface: #1e2227; --primary: #e09f3e; --text: #f0f0f0; }
   * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, sans-serif; }
@@ -33,10 +32,10 @@
 <body>
 
 <header>
-  <h1>🗺️ Chult v4</h1>
+  <h1>🗺️ Chult v5</h1>
   <div style="display:flex; gap:6px;">
     <label class="btn" for="img-upload">📁 Mappa</label>
-    <input type="file" id="img-upload" style="display:none">
+    <input type="file" id="img-upload" accept="image/*" style="display:none">
     <button class="btn" onclick="toggleCalib()">⚙️ Griglia</button>
     <button class="btn" onclick="exportData()">💾 Backup</button>
   </div>
@@ -78,19 +77,53 @@ let statusMsg = 'Tocca "📁 Mappa" in alto per caricare la mappa';
 let state = { grid: { size: 35, offsetX: 0, offsetY: 0, alpha: 0.3 }, partyHex: null, hexes: {} };
 let cam = { x: 0, y: 0, zoom: 1 };
 
+// Database nativo del browser (senza librerie esterne)
+function openDB() {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open('ChultDB', 1);
+    req.onupgradeneeded = () => req.result.createObjectStore('store');
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function dbGet(key) {
+  try {
+    const db = await openDB();
+    return new Promise((res) => {
+      const req = db.transaction('store', 'readonly').objectStore('store').get(key);
+      req.onsuccess = () => res(req.result);
+      req.onerror = () => res(null);
+    });
+  } catch (e) { return null; }
+}
+
+async function dbSet(key, val) {
+  try {
+    const db = await openDB();
+    return new Promise((res) => {
+      const tx = db.transaction('store', 'readwrite');
+      tx.objectStore('store').put(val, key);
+      tx.oncomplete = () => res(true);
+      tx.onerror = () => res(false);
+    });
+  } catch (e) { return false; }
+}
+
 async function init() {
   canvas.width = window.innerWidth;
   canvas.height = document.getElementById('map-container').clientHeight;
-  try {
-    const savedState = await localforage.getItem('chult_state');
-    if (savedState) state = savedState;
-    document.getElementById('hexSize').value = state.grid.size;
-    document.getElementById('offsetX').value = state.grid.offsetX;
-    document.getElementById('offsetY').value = state.grid.offsetY;
-    document.getElementById('gridAlpha').value = state.grid.alpha;
-    const savedImgData = await localforage.getItem('chult_map_img');
-    if (savedImgData) loadImageFromDataURL(savedImgData);
-  } catch (e) {}
+  
+  const savedState = await dbGet('chult_state');
+  if (savedState) state = savedState;
+  
+  document.getElementById('hexSize').value = state.grid.size;
+  document.getElementById('offsetX').value = state.grid.offsetX;
+  document.getElementById('offsetY').value = state.grid.offsetY;
+  document.getElementById('gridAlpha').value = state.grid.alpha;
+
+  const savedImgData = await dbGet('chult_map_img');
+  if (savedImgData) loadImageFromDataURL(savedImgData);
   draw();
 }
 
@@ -103,47 +136,33 @@ function loadImageFromDataURL(dataUrl) {
     draw();
   };
   img.onerror = () => {
-    alert('Impossibile disegnare questa immagine. Prova a farne uno screenshot e caricare quello.');
+    statusMsg = 'Errore visualizzazione immagine.';
+    draw();
   };
   img.src = dataUrl;
 }
 
 document.getElementById('img-upload').addEventListener('change', function() {
   const file = this.files.item(0);
-  if (!file) return;
+  if (!file) {
+    statusMsg = 'Nessun file selezionato.';
+    draw();
+    return;
+  }
 
-  statusMsg = 'Lettura file: ' + file.name + '...';
+  statusMsg = 'Caricamento: ' + file.name + '...';
   mapImg = null;
   draw();
 
   const reader = new FileReader();
-  reader.onload = function(event) {
-    statusMsg = 'Ridimensionamento immagine...';
-    draw();
-    const rawImg = new Image();
-    rawImg.onload = async function() {
-      const MAX_DIM = 1600;
-      let w = rawImg.width, h = rawImg.height;
-      if (w > MAX_DIM || h > MAX_DIM) {
-        if (w > h) { h = Math.round(h * (MAX_DIM / w)); w = MAX_DIM; }
-        else { w = Math.round(w * (MAX_DIM / h)); h = MAX_DIM; }
-      }
-      const offCanvas = document.createElement('canvas');
-      offCanvas.width = w; offCanvas.height = h;
-      offCanvas.getContext('2d').drawImage(rawImg, 0, 0, w, h);
-      const compressedDataUrl = offCanvas.toDataURL('image/jpeg', 0.8);
-      try { await localforage.setItem('chult_map_img', compressedDataUrl); } catch (err) {}
-      loadImageFromDataURL(compressedDataUrl);
-    };
-    rawImg.onerror = function() {
-      alert('Il browser non riconosce questo file come immagine (' + file.type + '). Apri la mappa sul telefono, fai uno screenshot e carica quello!');
-      statusMsg = 'Formato non supportato. Carica uno screenshot.';
-      draw();
-    };
-    rawImg.src = event.target.result;
+  reader.onload = async function(event) {
+    const dataUrl = event.target.result;
+    await dbSet('chult_map_img', dataUrl);
+    loadImageFromDataURL(dataUrl);
   };
   reader.onerror = function() {
-    alert('Errore nella lettura del file dal telefono.');
+    statusMsg = 'Errore lettura file dal telefono.';
+    draw();
   };
   reader.readAsDataURL(file);
 });
@@ -208,21 +227,9 @@ function draw() {
       if (data && data.status === 'explored') fill = 'rgba(76, 175, 80, 0.35)';
       if (data && data.status === 'npc') fill = 'rgba(255, 193, 7, 0.42)';
       const stroke = state.grid.alpha > 0 ? `rgba(255,255,255,${state.grid.alpha})` : null;
-=> b.classList.toggle('active', b.dataset.val === status));
-}
-function setStatus(status) {
-if (!selectedHex) return;
-const id = ${selectedHex.q}_${selectedHex.r};
-if (!state.hexes[id]) state.hexes[id] = {};
-state.hexes[id].status = status;
-updateStatusButtons(status); saveState(); draw();
-}
-function setPartyPos() {
-if (!selectedHex) return;
-state.partyHex = ${selectedHex.q}_${selectedHex.r};
-setStatus('explored');
-}
-function saveHexDetails() {
+      drawHex(x, y, state.grid.size, fill, stroke, 1 / cam.zoom);
+
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
 if (!selectedHex) return;
 const id = ${selectedHex.q}_${selectedHex.r};
 if (!state.hexes[id]) state.hexes[id] = { status: 'none' };
@@ -230,7 +237,7 @@ state.hexes[id].name = document.getElementById('hex-name').value;
 state.hexes[id].notes = document.getElementById('hex-notes').value;
 saveState(); closeSheet();
 }
-async function saveState() { await localforage.setItem('chult_state', state); }
+async function saveState() { await dbSet('chult_state', state); }
 function toggleCalib() {
 const p = document.getElementById('calib-panel');
 p.style.display = p.style.display === 'block' ? 'none' : 'block';
@@ -255,12 +262,11 @@ a.click();
 }
 init();
 
-
-
-### 2. Cosa controllare dopo aver salvato su GitHub
-* Apri il link dell'app direttamente in **Chrome o Safari** (non dall'icona salvata sulla Home, che potrebbe mantenere la vecchia cache) e verifica che in alto a sinistra compaia **🗺️ Chult v4**.
-* Se selezioni un file e qualcosa non va, questa versione mostra un **pop-up di avviso** con il motivo esatto (ad esempio se il file non è un'immagine valida).
+2. **Come forzare l'aggiornamento sul telefono (Importante):**
+   * Quando apri `https://giuliosilvestri1997-ux.github.io/Hex-track/`, aggiungi `?v=5` alla fine dell'indirizzo nella barra del browser:
+     `https://giuliosilvestri1997-ux.github.io/Hex-track/?v=5`
+   * Questo costringe il browser del telefono a ignorare la cache e scaricare subito la nuova versione. Verifica che in alto a sinistra appaia **🗺️ Chult v5**.
 
 <FollowUp>
-Dopo aver aggiornato alla **v4**, vedi comparire il titolo **Chult v4** in alto o compare qualche messaggio di avviso quando selezioni la mappa?
+Aprendo il link con **`?v=5`** alla fine, vedi comparire il titolo **Chult v5** in alto e riesci a caricare la tua immagine da `1527x2048`?
 </FollowUp>

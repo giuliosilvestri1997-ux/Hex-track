@@ -1,0 +1,314 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Chult Hexcrawl Tracker</title>
+<script src="https://cloudflare.com"></script>
+<style>
+  :root {
+    --bg: #121417; --surface: #1e2227; --primary: #e09f3e;
+    --text: #f0f0f0; --muted: #9aa0a6; --explored: rgba(76, 175, 80, 0.35);
+    --npc: rgba(255, 193, 7, 0.4);
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, -apple-system, sans-serif; }
+  body { background: var(--bg); color: var(--text); overflow: hidden; height: 100dvh; display: flex; flex-direction: column; }
+  
+  /* Top Bar */
+  header {
+    background: var(--surface); padding: 10px 14px; display: flex; justify-content: space-between;
+    align-items: center; z-index: 10; border-bottom: 1px solid #333; gap: 8px;
+  }
+  header h1 { font-size: 1rem; color: var(--primary); white-space: nowrap; }
+  .btn {
+    background: #2c313a; color: var(--text); border: 1px solid #444; padding: 6px 10px;
+    border-radius: 6px; font-size: 0.8rem; cursor: pointer;
+  }
+  .btn-primary { background: var(--primary); color: #111; font-weight: bold; border: none; }
+
+  /* Canvas Area */
+  #map-container { flex: 1; position: relative; overflow: hidden; touch-action: none; background: #0b0c0e; }
+  canvas { display: block; }
+
+  /* Calibration Panel */
+  #calib-panel {
+    display: none; position: absolute; top: 55px; left: 10px; right: 10px;
+    background: rgba(30, 34, 39, 0.95); padding: 12px; border-radius: 10px;
+    z-index: 20; border: 1px solid var(--primary); font-size: 0.85rem;
+  }
+  .slider-row { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+  .slider-row input { width: 60%; }
+
+  /* Bottom Sheet for Hex Details */
+  #bottom-sheet {
+    position: fixed; bottom: 0; left: 0; right: 0; background: var(--surface);
+    border-top-left-radius: 18px; border-top-right-radius: 18px; padding: 16px;
+    transform: translateY(105%); transition: transform 0.25s ease-out; z-index: 30;
+    box-shadow: 0 -4px 20px rgba(0,0,0,0.6); max-height: 75dvh; overflow-y: auto;
+  }
+  #bottom-sheet.open { transform: translateY(0); }
+  .sheet-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
+  .status-group { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-bottom: 12px; }
+  .status-btn { padding: 8px 4px; border-radius: 6px; border: 1px solid #444; background: #262a30; color: #ccc; font-size: 0.8rem; }
+  .status-btn.active[data-val="none"] { background: #555; color: #fff; }
+  .status-btn.active[data-val="npc"] { background: #b58900; color: #fff; border-color: #ffd54f; }
+  .status-btn.active[data-val="explored"] { background: #2e7d32; color: #fff; border-color: #81c784; }
+
+  input[type="text"], textarea {
+    width: 100%; background: #14171a; border: 1px solid #3c424a; color: var(--text);
+    padding: 10px; border-radius: 8px; margin-bottom: 10px; font-size: 0.95rem;
+  }
+  textarea { height: 90px; resize: none; }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>🗺️ Chult Tracker</h1>
+  <div style="display:flex; gap:6px;">
+    <label class="btn">📁 Mappa<input type="file" id="img-upload" accept="image/*" hidden></label>
+    <button class="btn" onclick="toggleCalib()">⚙️ Griglia</button>
+    <button class="btn" onclick="exportData()">💾 Backup</button>
+  </div>
+</header>
+
+<div id="calib-panel">
+  <div class="slider-row"><span>Raggio Esagono</span><input type="range" id="hexSize" min="10" max="150" step="0.5" value="35"></div>
+  <div class="slider-row"><span>Sposta X</span><input type="range" id="offsetX" min="-100" max="100" step="0.5" value="0"></div>
+  <div class="slider-row"><span>Sposta Y</span><input type="range" id="offsetY" min="-100" max="100" step="0.5" value="0"></div>
+  <div class="slider-row"><span>Opacità Griglia</span><input type="range" id="gridAlpha" min="0" max="1" step="0.05" value="0.3"></div>
+  <button class="btn btn-primary" style="width:100%" onclick="toggleCalib()">Chiudi e Salva Griglia</button>
+</div>
+
+<div id="map-container">
+  <canvas id="canvas"></canvas>
+</div>
+
+<div id="bottom-sheet">
+  <div class="sheet-header">
+    <strong id="hex-title-id" style="color:var(--primary)">Esagono 0_0</strong>
+    <button class="btn" onclick="closeSheet()">✕ Chiudi</button>
+  </div>
+  <div class="status-group">
+    <button class="status-btn" data-val="none" onclick="setStatus('none')">Ignoto</button>
+    <button class="status-btn" data-val="npc" onclick="setStatus('npc')">❓ Info NPC</button>
+    <button class="status-btn" data-val="explored" onclick="setStatus('explored')">✅ Esplorato</button>
+  </div>
+  <input type="text" id="hex-name" placeholder="Nome luogo (es. Camp Righteous)">
+  <textarea id="hex-notes" placeholder="Appunti, pericoli, risorse trovate..."></textarea>
+  <div style="display:flex; gap:8px;">
+    <button class="btn" style="flex:1" onclick="setPartyPos()">🚩 Sposta Party Qui</button>
+    <button class="btn btn-primary" style="flex:1" onclick="saveHexDetails()">Salva Note</button>
+  </div>
+</div>
+
+<script>
+const canvas = document.getElementById('canvas');
+const ctx = canvas.getContext('2d');
+let mapImg = null;
+let selectedHex = null;
+
+// Stato dell'applicazione
+let state = {
+  grid: { size: 35, offsetX: 0, offsetY: 0, alpha: 0.3 },
+  partyHex: null,
+  hexes: {} // formato "q_r": { status: 'explored'|'npc', name: '', notes: '' }
+};
+
+// Camera (Pan & Zoom)
+let cam = { x: 0, y: 0, zoom: 1 };
+
+async function init() {
+  canvas.width = window.innerWidth;
+  canvas.height = document.getElementById('map-container').clientHeight;
+  
+  const savedState = await localforage.getItem('chult_state');
+  if (savedState) state = savedState;
+
+  // Sincronizza slider
+  document.getElementById('hexSize').value = state.grid.size;
+  document.getElementById('offsetX').value = state.grid.offsetX;
+  document.getElementById('offsetY').value = state.grid.offsetY;
+  document.getElementById('gridAlpha').value = state.grid.alpha;
+
+  const savedImgData = await localforage.getItem('chult_map_img');
+  if (savedImgData) loadImageFromDataURL(savedImgData);
+  draw();
+}
+
+function loadImageFromDataURL(dataUrl) {
+  const img = new Image();
+  img.onload = () => { mapImg = img; draw(); };
+  img.src = dataUrl;
+}
+
+// Caricamento immagine locale
+document.getElementById('img-upload').addEventListener('change', (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = async (ev) => {
+    await localforage.setItem('chult_map_img', ev.target.result);
+    loadImageFromDataURL(ev.target.result);
+  };
+  reader.readAsDataURL(file);
+});
+
+// Matematica Esagoni Flat-Topped (come mappa ufficiale Chult)
+function hexToPixel(q, r) {
+  const s = state.grid.size;
+  const x = s * (3/2 * q) + state.grid.offsetX;
+  const y = s * (Math.sqrt(3)/2 * q + Math.sqrt(3) * r) + state.grid.offsetY;
+  return { x, y };
+}
+
+function pixelToHex(px, py) {
+  const s = state.grid.size;
+  const x = px - state.grid.offsetX;
+  const y = py - state.grid.offsetY;
+  const q = (2/3 * x) / s;
+  const r = (-1/3 * x + Math.sqrt(3)/3 * y) / s;
+  return axialRound(q, r);
+}
+
+function axialRound(q, r) {
+  let x = q, z = r, y = -x - z;
+  let rx = Math.round(x), ry = Math.round(y), rz = Math.round(z);
+  const xDiff = Math.abs(rx - x), yDiff = Math.abs(ry - y), zDiff = Math.abs(rz - z);
+  if (xDiff > yDiff && xDiff > zDiff) rx = -ry - rz;
+  else if (yDiff > zDiff) ry = -rx - rz;
+  else rz = -rx - ry;
+  return { q: rx, r: rz };
+}
+
+function drawHex(cx, cy, size, fill, stroke, lineWidth = 1) {
+  ctx.beginPath();
+  for (let i = 0; i < 6; i++) {
+    const angle = Math.PI / 180 * (60 * i);
+    const vx = cx + size * Math.cos(angle);
+    const vy = cy + size * Math.sin(angle);
+    i === 0 ? ctx.moveTo(vx, vy) : ctx.lineTo(vx, vy);
+  }
+  ctx.closePath();
+  if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+  if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = lineWidth; ctx.stroke(); }
+}
+
+function draw() {
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.save();
+  ctx.translate(cam.x, cam.y);
+  ctx.scale(cam.zoom, cam.zoom);
+
+  if (mapImg) {
+    ctx.drawImage(mapImg, 0, 0);
+  } else {
+    ctx.fillStyle = '#777';
+    ctx.font = '16px sans-serif';
+    ctx.fillText('Tocca "📁 Mappa" in alto per caricare la mappa di Chult', 20, 100);
+  }
+
+  const w = mapImg ? mapImg.width : 1500;
+  const h = mapImg ? mapImg.height : 1500;
+  const cols = Math.ceil(w / (state.grid.size * 1.5)) + 2;
+  const rows = Math.ceil(h / (state.grid.size * Math.sqrt(3))) + 2;
+
+  // Disegna griglia ed esagoni salvati
+  for (let q = -1; q < cols; q++) {
+    const rOffset = Math.floor(q / 2);
+    for (let r = -rOffset - 1; r < rows - rOffset; r++) {
+      const { x, y } = hexToPixel(q, r);
+      const id = `${q}_${r}`;
+      const data = state.hexes[id];
+
+      let fill = null;
+      if (data?.status === 'explored') fill = 'rgba(76, 175, 80, 0.35)';
+      if (data?.status === 'npc') fill = 'rgba(255, 193, 7, 0.42)';
+
+      const stroke = state.grid.alpha > 0 ? `rgba(255,255,255,${state.grid.alpha})` : null;
+      drawHex(x, y, state.grid.size, fill, stroke, 1 / cam.zoom);
+
+      // Icone testuali
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.font = `${Math.max(10, state.grid.size * 0.5)}px sans-serif`;
+      if (state.partyHex === id) {
+        ctx.fillText('🚩', x, y);
+      } else if (data?.status === 'npc') {
+        ctx.fillText('❓', x, y);
+      } else if (data?.notes || data?.name) {
+        ctx.fillText('📝', x, y);
+      }
+    }
+  }
+
+  // Evidenzia esagono selezionato
+  if (selectedHex) {
+    const { x, y } = hexToPixel(selectedHex.q, selectedHex.r);
+    drawHex(x, y, state.grid.size, 'rgba(224, 159, 62, 0.3)', '#e09f3e', 3 / cam.zoom);
+  }
+
+  ctx.restore();
+}
+
+// Gestione Touch (Pan, Pinch-to-Zoom e Tap)
+  const id = ${selectedHex.q}_${selectedHex.r};
+if (!state.hexes[id]) state.hexes[id] = {};
+state.hexes[id].status = status;
+updateStatusButtons(status);
+saveState();
+draw();
+}
+function setPartyPos() {
+if (!selectedHex) return;
+state.partyHex = ${selectedHex.q}_${selectedHex.r};
+setStatus('explored'); // Segna automaticamente come esplorato
+}
+function saveHexDetails() {
+if (!selectedHex) return;
+const id = ${selectedHex.q}_${selectedHex.r};
+if (!state.hexes[id]) state.hexes[id] = { status: 'none' };
+state.hexes[id].name = document.getElementById('hex-name').value;
+state.hexes[id].notes = document.getElementById('hex-notes').value;
+saveState();
+closeSheet();
+}
+async function saveState() {
+await localforage.setItem('chult_state', state);
+}
+// Calibrazione Griglia
+function toggleCalib() {
+const p = document.getElementById('calib-panel');
+p.style.display = p.style.display === 'block' ? 'none' : 'block';
+saveState();
+}
+['hexSize', 'offsetX', 'offsetY', 'gridAlpha'].forEach(id => {
+document.getElementById(id).addEventListener('input', (e) => {
+const val = parseFloat(e.target.value);
+if (id === 'hexSize') state.grid.size = val;
+if (id === 'offsetX') state.grid.offsetX = val;
+if (id === 'offsetY') state.grid.offsetY = val;
+if (id === 'gridAlpha') state.grid.alpha = val;
+draw();
+});
+});
+// Export JSON
+function exportData() {
+const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
+const a = document.createElement('a');
+a.href = URL.createObjectURL(blob);
+a.download = chult-diario-${new Date().toISOString().slice(0,10)}.json;
+a.click();
+}
+init();
+  ---
+
+### 4. Come Usarla la Prima Volta
+1. **Carica la mappa:** Tocca **📁 Mappa** in alto a sinistra e seleziona l'immagine che ti ha fornito il Master dalla galleria del telefono.
+2. **Allinea gli esagoni:** Tocca **⚙️ Griglia** e regola *Raggio Esagono*, *Sposta X* e *Sposta Y* finché le linee bianche non combaciano con gli esagoni disegnati sulla mappa di Chult. Una volta allineata, abbassa l'opacità se preferisci vedere solo la mappa pulita.
+3. **Segna i punti dell'NPC:** Tocca gli esagoni che vi ha indicato l'NPC, seleziona **❓ Info NPC** e scrivi nelle note cosa vi ha detto.
+4. **Esplora:** Durante la sessione, tocca l'esagono in cui vi muovete e premi **🚩 Sposta Party Qui**: l'esagono diventerà verde (*Esplorato*) e sposterà la bandierina del gruppo.
+
+<FollowUp>
+Vuoi che aggiunga anche un pulsante per **importare il file `.json` di backup** (utile se cambi telefono o vuoi sincronizzare gli appunti con un altro giocatore del party) o preferisci integrare un **contatore dei giorni di viaggio e delle razioni**?
+</FollowUp>

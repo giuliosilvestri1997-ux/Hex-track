@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-<title>Chult Tracker v7</title>
+<title>Chult Tracker v8</title>
 <style>
   :root { --bg: #121417; --surface: #1e2227; --primary: #e09f3e; --text: #f0f0f0; }
   * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, sans-serif; }
@@ -38,10 +38,10 @@
 <body>
 
 <header>
-  <h1>🗺️ Chult v7</h1>
+  <h1>🗺️ Chult v8</h1>
   <div style="display:flex; gap:5px;">
     <label class="btn" for="img-upload">📁 Mappa</label>
-    <input type="file" id="img-upload" accept="image/*" style="display:none">
+    <input type="file" id="img-upload" style="display:none">
     <button class="btn" onclick="resetCamera()">🎯</button>
     <button class="btn" onclick="toggleCalib()">⚙️</button>
     <button class="btn" onclick="exportData()">💾</button>
@@ -227,7 +227,10 @@ function drawGrid() {
 
   for (let q = -1; q < cols; q++) {
     const rOffset = Math.floor(q / 2);
-data.notes || '';
+state.hexes[id] || { status: 'none', name: '', notes: '' };
+document.getElementById('hex-title-id').textContent = Esagono (${hex.q}, ${hex.r});
+document.getElementById('hex-name').value = data.name || '';
+document.getElementById('hex-notes').value = data.notes || '';
 updateStatusButtons(data.status || 'none');
 document.getElementById('bottom-sheet').classList.add('open');
 drawGrid();
@@ -280,11 +283,6 @@ a.download = chult-diario-${new Date().toISOString().slice(0,10)}.json;
 a.click();
 }
 init();
-
-
-
-*(Nota: questa versione crea anche un database nuovo e pulito `ChultDB_v7`, cancellando definitivamente il vecchio file gigante da 107 megapixel che bloccava il caricamento).*
-
 <FollowUp>
-Dopo aver aggiornato alla **v7** e caricato la tua immagine da `1527×2048`, la mappa compare finalmente sullo schermo?
+Provando **Soluzione 1** (i tre puntini `⋮` > **Sfoglia...** nella finestra di Google Foto), la mappa di Chult compare finalmente sullo schermo?
 </FollowUp>

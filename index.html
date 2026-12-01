@@ -8,13 +8,11 @@
 <style>
   :root {
     --bg: #121417; --surface: #1e2227; --primary: #e09f3e;
-    --text: #f0f0f0; --muted: #9aa0a6; --explored: rgba(76, 175, 80, 0.35);
-    --npc: rgba(255, 193, 7, 0.4);
+    --text: #f0f0f0; --muted: #9aa0a6;
   }
   * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, -apple-system, sans-serif; }
   body { background: var(--bg); color: var(--text); overflow: hidden; height: 100dvh; display: flex; flex-direction: column; }
   
-  /* Top Bar */
   header {
     background: var(--surface); padding: 10px 14px; display: flex; justify-content: space-between;
     align-items: center; z-index: 10; border-bottom: 1px solid #333; gap: 8px;
@@ -26,11 +24,9 @@
   }
   .btn-primary { background: var(--primary); color: #111; font-weight: bold; border: none; }
 
-  /* Canvas Area */
   #map-container { flex: 1; position: relative; overflow: hidden; touch-action: none; background: #0b0c0e; }
   canvas { display: block; }
 
-  /* Calibration Panel */
   #calib-panel {
     display: none; position: absolute; top: 55px; left: 10px; right: 10px;
     background: rgba(30, 34, 39, 0.95); padding: 12px; border-radius: 10px;
@@ -39,7 +35,6 @@
   .slider-row { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
   .slider-row input { width: 60%; }
 
-  /* Bottom Sheet for Hex Details */
   #bottom-sheet {
     position: fixed; bottom: 0; left: 0; right: 0; background: var(--surface);
     border-top-left-radius: 18px; border-top-right-radius: 18px; padding: 16px;
@@ -74,8 +69,8 @@
 
 <div id="calib-panel">
   <div class="slider-row"><span>Raggio Esagono</span><input type="range" id="hexSize" min="10" max="150" step="0.5" value="35"></div>
-  <div class="slider-row"><span>Sposta X</span><input type="range" id="offsetX" min="-100" max="100" step="0.5" value="0"></div>
-  <div class="slider-row"><span>Sposta Y</span><input type="range" id="offsetY" min="-100" max="100" step="0.5" value="0"></div>
+  <div class="slider-row"><span>Sposta X</span><input type="range" id="offsetX" min="-150" max="150" step="0.5" value="0"></div>
+  <div class="slider-row"><span>Sposta Y</span><input type="range" id="offsetY" min="-150" max="150" step="0.5" value="0"></div>
   <div class="slider-row"><span>Opacità Griglia</span><input type="range" id="gridAlpha" min="0" max="1" step="0.05" value="0.3"></div>
   <button class="btn btn-primary" style="width:100%" onclick="toggleCalib()">Chiudi e Salva Griglia</button>
 </div>
@@ -107,15 +102,14 @@ const canvas = document.getElementById('canvas');
 const ctx = canvas.getContext('2d');
 let mapImg = null;
 let selectedHex = null;
+let statusMsg = 'Tocca "📁 Mappa" in alto per caricare la mappa di Chult';
 
-// Stato dell'applicazione
 let state = {
   grid: { size: 35, offsetX: 0, offsetY: 0, alpha: 0.3 },
   partyHex: null,
-  hexes: {} // formato "q_r": { status: 'explored'|'npc', name: '', notes: '' }
+  hexes: {}
 };
 
-// Camera (Pan & Zoom)
 let cam = { x: 0, y: 0, zoom: 1 };
 
 async function init() {
@@ -125,7 +119,6 @@ async function init() {
   const savedState = await localforage.getItem('chult_state');
   if (savedState) state = savedState;
 
-  // Sincronizza slider
   document.getElementById('hexSize').value = state.grid.size;
   document.getElementById('offsetX').value = state.grid.offsetX;
   document.getElementById('offsetY').value = state.grid.offsetY;
@@ -138,23 +131,62 @@ async function init() {
 
 function loadImageFromDataURL(dataUrl) {
   const img = new Image();
-  img.onload = () => { mapImg = img; draw(); };
+  img.onload = () => {
+    mapImg = img;
+    cam.zoom = Math.min(canvas.width / img.width, canvas.height / img.height);
+    cam.x = 0;
+    cam.y = 0;
+    draw();
+  };
   img.src = dataUrl;
 }
 
-// Caricamento immagine locale
+// Caricamento e compressione automatica per smartphone
 document.getElementById('img-upload').addEventListener('change', (e) => {
   const file = e.target.files[0];
   if (!file) return;
-  const reader = new FileReader();
-  reader.onload = async (ev) => {
-    await localforage.setItem('chult_map_img', ev.target.result);
-    loadImageFromDataURL(ev.target.result);
+
+  statusMsg = 'Ottimizzazione mappa in corso...';
+  mapImg = null;
+  draw();
+
+  const tempUrl = URL.createObjectURL(file);
+  const rawImg = new Image();
+  
+  rawImg.onload = async () => {
+    const MAX_DIM = 2500; // Sicuro per tutti gli smartphone
+    let w = rawImg.width;
+    let h = rawImg.height;
+
+    if (w > MAX_DIM || h > MAX_DIM) {
+      if (w > h) { h = Math.round(h * (MAX_DIM / w)); w = MAX_DIM; }
+      else { w = Math.round(w * (MAX_DIM / h)); h = MAX_DIM; }
+    }
+
+    const offCanvas = document.createElement('canvas');
+    offCanvas.width = w;
+    offCanvas.height = h;
+    offCanvas.getContext('2d').drawImage(rawImg, 0, 0, w, h);
+
+    const compressedDataUrl = offCanvas.toDataURL('image/jpeg', 0.85);
+    URL.revokeObjectURL(tempUrl);
+
+    try {
+      await localforage.setItem('chult_map_img', compressedDataUrl);
+    } catch (err) {
+      alert('Immagine caricata, ma memoria piena per salvarla in cache.');
+    }
+    loadImageFromDataURL(compressedDataUrl);
   };
-  reader.readAsDataURL(file);
+
+  rawImg.onerror = () => {
+    statusMsg = 'Errore nel formato immagine. Prova con JPG o PNG.';
+    draw();
+  };
+
+  rawImg.src = tempUrl;
 });
 
-// Matematica Esagoni Flat-Topped (come mappa ufficiale Chult)
 function hexToPixel(q, r) {
   const s = state.grid.size;
   const x = s * (3/2 * q) + state.grid.offsetX;
@@ -196,24 +228,23 @@ function drawHex(cx, cy, size, fill, stroke, lineWidth = 1) {
 
 function draw() {
   ctx.clearRect(0, 0, canvas.width, canvas.height);
+  
+  if (!mapImg) {
+    ctx.fillStyle = '#aaa';
+    ctx.font = '15px sans-serif';
+    ctx.fillText(statusMsg, 20, 80);
+    return;
+  }
+
   ctx.save();
   ctx.translate(cam.x, cam.y);
   ctx.scale(cam.zoom, cam.zoom);
 
-  if (mapImg) {
-    ctx.drawImage(mapImg, 0, 0);
-  } else {
-    ctx.fillStyle = '#777';
-    ctx.font = '16px sans-serif';
-    ctx.fillText('Tocca "📁 Mappa" in alto per caricare la mappa di Chult', 20, 100);
-  }
+  ctx.drawImage(mapImg, 0, 0);
 
-  const w = mapImg ? mapImg.width : 1500;
-  const h = mapImg ? mapImg.height : 1500;
-  const cols = Math.ceil(w / (state.grid.size * 1.5)) + 2;
-  const rows = Math.ceil(h / (state.grid.size * Math.sqrt(3))) + 2;
+  const cols = Math.ceil(mapImg.width / (state.grid.size * 1.5)) + 2;
+  const rows = Math.ceil(mapImg.height / (state.grid.size * Math.sqrt(3))) + 2;
 
-  // Disegna griglia ed esagoni salvati
   for (let q = -1; q < cols; q++) {
     const rOffset = Math.floor(q / 2);
     for (let r = -rOffset - 1; r < rows - rOffset; r++) {
@@ -228,31 +259,22 @@ function draw() {
       const stroke = state.grid.alpha > 0 ? `rgba(255,255,255,${state.grid.alpha})` : null;
       drawHex(x, y, state.grid.size, fill, stroke, 1 / cam.zoom);
 
-      // Icone testuali
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.font = `${Math.max(10, state.grid.size * 0.5)}px sans-serif`;
-      if (state.partyHex === id) {
-        ctx.fillText('🚩', x, y);
-      } else if (data?.status === 'npc') {
-        ctx.fillText('❓', x, y);
-      } else if (data?.notes || data?.name) {
-        ctx.fillText('📝', x, y);
-      }
-    }
-  }
-
-  // Evidenzia esagono selezionato
-  if (selectedHex) {
-    const { x, y } = hexToPixel(selectedHex.q, selectedHex.r);
-    drawHex(x, y, state.grid.size, 'rgba(224, 159, 62, 0.3)', '#e09f3e', 3 / cam.zoom);
-  }
-
-  ctx.restore();
 }
-
-// Gestione Touch (Pan, Pinch-to-Zoom e Tap)
-  const id = ${selectedHex.q}_${selectedHex.r};
+function closeSheet() {
+document.getElementById('bottom-sheet').classList.remove('open');
+selectedHex = null;
+draw();
+}
+function updateStatusButtons(status) {
+document.querySelectorAll('.status-btn').forEach(b => {
+b.classList.toggle('active', b.dataset.val === status);
+});
+}
+function setStatus(status) {
+if (!selectedHex) return;
+const id = ${selectedHex.q}_${selectedHex.r};
 if (!state.hexes[id]) state.hexes[id] = {};
 state.hexes[id].status = status;
 updateStatusButtons(status);
@@ -262,7 +284,7 @@ draw();
 function setPartyPos() {
 if (!selectedHex) return;
 state.partyHex = ${selectedHex.q}_${selectedHex.r};
-setStatus('explored'); // Segna automaticamente come esplorato
+setStatus('explored');
 }
 function saveHexDetails() {
 if (!selectedHex) return;
@@ -276,7 +298,6 @@ closeSheet();
 async function saveState() {
 await localforage.setItem('chult_state', state);
 }
-// Calibrazione Griglia
 function toggleCalib() {
 const p = document.getElementById('calib-panel');
 p.style.display = p.style.display === 'block' ? 'none' : 'block';
@@ -292,7 +313,6 @@ if (id === 'gridAlpha') state.grid.alpha = val;
 draw();
 });
 });
-// Export JSON
 function exportData() {
 const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
 const a = document.createElement('a');
@@ -301,14 +321,11 @@ a.download = chult-diario-${new Date().toISOString().slice(0,10)}.json;
 a.click();
 }
 init();
-  ---
 
-### 4. Come Usarla la Prima Volta
-1. **Carica la mappa:** Tocca **📁 Mappa** in alto a sinistra e seleziona l'immagine che ti ha fornito il Master dalla galleria del telefono.
-2. **Allinea gli esagoni:** Tocca **⚙️ Griglia** e regola *Raggio Esagono*, *Sposta X* e *Sposta Y* finché le linee bianche non combaciano con gli esagoni disegnati sulla mappa di Chult. Una volta allineata, abbassa l'opacità se preferisci vedere solo la mappa pulita.
-3. **Segna i punti dell'NPC:** Tocca gli esagoni che vi ha indicato l'NPC, seleziona **❓ Info NPC** e scrivi nelle note cosa vi ha detto.
-4. **Esplora:** Durante la sessione, tocca l'esagono in cui vi muovete e premi **🚩 Sposta Party Qui**: l'esagono diventerà verde (*Esplorato*) e sposterà la bandierina del gruppo.
+
+
+*(Nota: se l'immagine del Master è in formato `.webp` o `.heic` — tipico degli iPhone — o un PDF, convertila prima in `.jpg` o `.png` o fai uno screenshot della mappa per caricarla senza intoppi).*
 
 <FollowUp>
-Vuoi che aggiunga anche un pulsante per **importare il file `.json` di backup** (utile se cambi telefono o vuoi sincronizzare gli appunti con un altro giocatore del party) o preferisci integrare un **contatore dei giorni di viaggio e delle razioni**?
+Dopo aver aggiornato il file su GitHub e ricaricato la pagina sul telefono, la mappa compare correttamente sullo schermo?
 </FollowUp>
